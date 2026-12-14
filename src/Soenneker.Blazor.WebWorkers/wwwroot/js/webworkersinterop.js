@@ -27,6 +27,84 @@ function normalizePoolName(poolName) {
     return typeof poolName === "string" && poolName.trim().length > 0 ? poolName : DEFAULT_POOL_NAME;
 }
 
+class WorkQueue {
+    constructor() {
+        this.items = [];
+        this.head = 0;
+    }
+
+    get length() {
+        return this.items.length - this.head;
+    }
+
+    push(item) {
+        this.items.push(item);
+    }
+
+    shift() {
+        const item = this.items[this.head];
+        this.items[this.head++] = undefined;
+
+        if (this.head === this.items.length) {
+            this.items.length = 0;
+            this.head = 0;
+        } else if (this.head >= 256 && this.head * 2 >= this.items.length) {
+            this.items.copyWithin(0, this.head);
+            this.items.length -= this.head;
+            this.head = 0;
+        }
+
+        return item;
+    }
+
+    remove(id) {
+        for (let i = this.head; i < this.items.length; i++) {
+            const item = this.items[i];
+            if ((item.jobId ?? item.invocationId) === id) {
+                if (i === this.head) return this.shift();
+
+                this.items.splice(i, 1);
+                return item;
+            }
+        }
+
+        return null;
+    }
+
+    *[Symbol.iterator]() {
+        for (let i = this.head; i < this.items.length; i++) {
+            yield this.items[i];
+        }
+    }
+}
+
+function coordinatorSnapshot(backend, pools) {
+    const snapshot = {
+        backend,
+        poolCount: pools.length,
+        totalWorkers: 0,
+        busyWorkers: 0,
+        queuedCount: 0,
+        runningCount: 0,
+        completedCount: 0,
+        cancelledCount: 0,
+        faultedCount: 0,
+        pools
+    };
+
+    for (const pool of pools) {
+        snapshot.totalWorkers += pool.workerCount;
+        snapshot.busyWorkers += pool.busyWorkerCount;
+        snapshot.queuedCount += pool.queuedCount;
+        snapshot.runningCount += pool.runningCount;
+        snapshot.completedCount += pool.completedCount;
+        snapshot.cancelledCount += pool.cancelledCount;
+        snapshot.faultedCount += pool.faultedCount;
+    }
+
+    return JSON.stringify(snapshot);
+}
+
 const webWorkersInterop = {
     dotNetReference: null,
     pools: new Map(),
@@ -60,7 +138,7 @@ const webWorkersInterop = {
             scriptPath: options.scriptPath,
             workerType: normalizeWorkerType(options.workerType),
             restartFaultedWorkers: options.restartFaultedWorkers !== false,
-            queue: [],
+            queue: new WorkQueue(),
             runningJobs: new Map(),
             workers: [],
             stats: {
@@ -126,10 +204,9 @@ const webWorkersInterop = {
     cancelJob(poolName, jobId) {
         const pool = this.getRequiredJsPool(poolName);
 
-        const queuedIndex = pool.queue.findIndex(job => job.jobId === jobId);
+        const job = pool.queue.remove(jobId);
 
-        if (queuedIndex >= 0) {
-            const [job] = pool.queue.splice(queuedIndex, 1);
+        if (job) {
             this.emitJsEvent({
                 eventType: "cancelled",
                 poolName: pool.name,
@@ -186,7 +263,7 @@ const webWorkersInterop = {
             });
         }
 
-        pool.queue = [];
+        pool.queue = new WorkQueue();
 
         for (const running of pool.runningJobs.values()) {
             this.emitJsEvent({
@@ -244,18 +321,7 @@ const webWorkersInterop = {
 
         const pools = Array.from(this.pools.values(), pool => this.buildJsPoolSnapshot(pool));
 
-        return JSON.stringify({
-            backend: "JavaScript",
-            poolCount: pools.length,
-            totalWorkers: pools.reduce((total, pool) => total + pool.workerCount, 0),
-            busyWorkers: pools.reduce((total, pool) => total + pool.busyWorkerCount, 0),
-            queuedCount: pools.reduce((total, pool) => total + pool.queuedCount, 0),
-            runningCount: pools.reduce((total, pool) => total + pool.runningCount, 0),
-            completedCount: pools.reduce((total, pool) => total + pool.completedCount, 0),
-            cancelledCount: pools.reduce((total, pool) => total + pool.cancelledCount, 0),
-            faultedCount: pools.reduce((total, pool) => total + pool.faultedCount, 0),
-            pools
-        });
+        return coordinatorSnapshot("JavaScript", pools);
     },
 
     async createDotNetPool(optionsJson) {
@@ -280,7 +346,7 @@ const webWorkersInterop = {
             runtimeScriptUrl: resolveBrowserUrl(options?.runtimeScriptPath ?? DEFAULT_RUNTIME_SCRIPT_PATH),
             bootConfigUrl: resolveBrowserUrl(options?.bootConfigPath ?? DEFAULT_BOOT_CONFIG_PATH),
             restartFaultedWorkers: options.restartFaultedWorkers !== false,
-            queue: [],
+            queue: new WorkQueue(),
             runningInvocations: new Map(),
             workers: [],
             stats: {
@@ -337,10 +403,9 @@ const webWorkersInterop = {
     cancelDotNetJob(poolName, invocationId) {
         const pool = this.getRequiredDotNetPool(poolName);
 
-        const queuedIndex = pool.queue.findIndex(invocation => invocation.invocationId === invocationId);
+        const invocation = pool.queue.remove(invocationId);
 
-        if (queuedIndex >= 0) {
-            const [invocation] = pool.queue.splice(queuedIndex, 1);
+        if (invocation) {
             pool.stats.cancelledInvocations++;
             this.emitDotNetEvent({
                 eventType: "cancelled",
@@ -414,7 +479,7 @@ const webWorkersInterop = {
             });
         }
 
-        pool.queue = [];
+        pool.queue = new WorkQueue();
 
         for (const running of pool.runningInvocations.values()) {
             pool.stats.cancelledInvocations++;
@@ -459,18 +524,7 @@ const webWorkersInterop = {
     getDotNetCoordinatorSnapshot() {
         const pools = Array.from(this.dotNetPools.values(), pool => this.buildDotNetPoolSnapshot(pool));
 
-        return JSON.stringify({
-            backend: "DotNet",
-            poolCount: pools.length,
-            totalWorkers: pools.reduce((total, pool) => total + pool.workerCount, 0),
-            busyWorkers: pools.reduce((total, pool) => total + pool.busyWorkerCount, 0),
-            queuedCount: pools.reduce((total, pool) => total + pool.queuedCount, 0),
-            runningCount: pools.reduce((total, pool) => total + pool.runningCount, 0),
-            completedCount: pools.reduce((total, pool) => total + pool.completedCount, 0),
-            cancelledCount: pools.reduce((total, pool) => total + pool.cancelledCount, 0),
-            faultedCount: pools.reduce((total, pool) => total + pool.faultedCount, 0),
-            pools
-        });
+        return coordinatorSnapshot("DotNet", pools);
     },
 
     dispose() {
@@ -689,12 +743,13 @@ const webWorkersInterop = {
             });
         }
 
-        pool.queue = [];
+        pool.queue = new WorkQueue();
     },
 
     drainJsPool(pool) {
         for (const slot of pool.workers) {
-            if (slot.isBusy || pool.queue.length === 0) {
+            if (pool.queue.length === 0) break;
+            if (slot.isBusy) {
                 continue;
             }
 
@@ -967,12 +1022,13 @@ const webWorkersInterop = {
             });
         }
 
-        pool.queue = [];
+        pool.queue = new WorkQueue();
     },
 
     drainDotNetPool(pool) {
         for (const slot of pool.workers) {
-            if (!slot.isReady || slot.isBusy || pool.queue.length === 0) {
+            if (pool.queue.length === 0) break;
+            if (!slot.isReady || slot.isBusy) {
                 continue;
             }
 
