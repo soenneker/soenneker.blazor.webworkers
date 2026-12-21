@@ -37,9 +37,7 @@ public static class WebWorkerAssetPaths
         if (relativeAssetPath.IsNullOrWhiteSpace())
             throw new ArgumentException("Relative asset path cannot be null or whitespace.", nameof(relativeAssetPath));
 
-        string normalized = relativeAssetPath.Trim().Replace('\\', '/').TrimStart('/');
-
-        return $"_content/{packageId}/{normalized}";
+        return BuildPath(packageId, relativeAssetPath, "/");
     }
 
     /// <summary>
@@ -53,8 +51,28 @@ public static class WebWorkerAssetPaths
         if (workerFileName.IsNullOrWhiteSpace())
             throw new ArgumentException("Worker file name cannot be null or whitespace.", nameof(workerFileName));
 
-        string normalized = workerFileName.Trim().Replace('\\', '/').TrimStart('/');
+        if (packageId.IsNullOrWhiteSpace())
+            throw new ArgumentException("Package id cannot be null or whitespace.", nameof(packageId));
 
-        return FromPackage(packageId, $"js/workers/{normalized}");
+        return BuildPath(packageId, workerFileName, "/js/workers/");
+    }
+
+    private static string BuildPath(string packageId, string path, string prefix)
+    {
+        ReadOnlySpan<char> normalized = path.AsSpan().Trim().TrimStart("/\\");
+        if (!normalized.Contains('\\'))
+            return string.Concat("_content/", packageId, prefix, normalized);
+
+        return string.Create("_content/".Length + packageId.Length + prefix.Length + normalized.Length,
+            (packageId, prefix, path), static (destination, state) =>
+            {
+                const string root = "_content/";
+                root.AsSpan().CopyTo(destination);
+                destination = destination[root.Length..];
+                state.packageId.AsSpan().CopyTo(destination);
+                destination = destination[state.packageId.Length..];
+                state.prefix.AsSpan().CopyTo(destination);
+                state.path.AsSpan().Trim().TrimStart("/\\").Replace(destination[state.prefix.Length..], '\\', '/');
+            });
     }
 }

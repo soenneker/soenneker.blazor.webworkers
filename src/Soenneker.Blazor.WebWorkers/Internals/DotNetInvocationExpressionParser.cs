@@ -42,6 +42,10 @@ internal static class DotNetInvocationExpressionParser
         if (expression is ConstantExpression constant)
             return constant.Value;
 
+        // A captured local is a field on the closure. Read it afresh on every invocation.
+        if (expression is MemberExpression { Expression: ConstantExpression { Value: { } target }, Member: System.Reflection.FieldInfo field })
+            return field.GetValue(target);
+
         UnaryExpression converted = Expression.Convert(expression, typeof(object));
         Expression<Func<object?>> lambda = Expression.Lambda<Func<object?>>(converted);
         return lambda.Compile(preferInterpretation: true).Invoke();

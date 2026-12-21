@@ -1,5 +1,7 @@
 using Soenneker.Blazor.WebWorkers.Abstract;
 using Soenneker.Tests.HostedUnit;
+using Soenneker.Blazor.WebWorkers.Constants;
+using System.Threading.Tasks;
 
 namespace Soenneker.Blazor.WebWorkers.Tests;
 
@@ -14,8 +16,11 @@ public sealed class WebWorkersUtilTests : HostedUnitTest
     }
 
     [Test]
-    public void Default()
+    public async Task Asset_paths_normalize_whitespace_and_mixed_separators()
     {
-
+        const string file = @"  \/sub\worker.js  ";
+        await Assert.That(WebWorkerAssetPaths.FromPackage("Example", file)).IsEqualTo("_content/Example/sub/worker.js");
+        await Assert.That(WebWorkerAssetPaths.WorkerFromPackage("Example", file)).IsEqualTo("_content/Example/js/workers/sub/worker.js");
+        await Assert.That(WebWorkerAssetPaths.WorkerFromPackage("Example", "worker.js")).IsEqualTo("_content/Example/js/workers/worker.js");
     }
 }
