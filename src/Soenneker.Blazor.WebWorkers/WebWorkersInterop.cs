@@ -31,8 +31,8 @@ public sealed class WebWorkersInterop : IWebWorkersInterop
 
     private readonly IModuleImportUtil _moduleImportUtil;
     private readonly CancellationScope _cancellationScope = new();
-    private readonly ConcurrentDictionary<string, IPendingJob> _pendingJobs = new();
-    private readonly ConcurrentDictionary<string, IDotNetPendingInvocation> _pendingInvocations = new();
+    private readonly ConcurrentDictionary<string, IPendingJob> _pendingJobs = new(concurrencyLevel: 4, capacity: 17);
+    private readonly ConcurrentDictionary<string, IDotNetPendingInvocation> _pendingInvocations = new(concurrencyLevel: 4, capacity: 17);
 
     private DotNetObjectReference<WebWorkersInterop>? _dotNetReference;
     private bool _disposed;
@@ -43,6 +43,13 @@ public sealed class WebWorkersInterop : IWebWorkersInterop
         _jsonContext = jsonContext ?? throw new System.ArgumentNullException(nameof(jsonContext));
         _moduleImportUtil = moduleImportUtil;
     }
+
+    private static string BackendName(WebWorkerBackend backend) => backend switch
+    {
+        WebWorkerBackend.JavaScript => nameof(WebWorkerBackend.JavaScript),
+        WebWorkerBackend.DotNet => nameof(WebWorkerBackend.DotNet),
+        _ => backend.ToString()
+    };
 
     private DotNetObjectReference<WebWorkersInterop> GetOrCreateDotNetReference()
     {
@@ -107,7 +114,7 @@ public sealed class WebWorkersInterop : IWebWorkersInterop
         {
             await EnsureInitialized(linked);
             IJSObjectReference module = await _moduleImportUtil.GetContentModuleReference(_modulePath, linked);
-            return await module.InvokeAsync<bool>("poolExists", linked, poolName, backend.ToString());
+            return await module.InvokeAsync<bool>("poolExists", linked, poolName, BackendName(backend));
         }
     }
 
@@ -240,7 +247,7 @@ public sealed class WebWorkersInterop : IWebWorkersInterop
         {
             await EnsureInitialized(linked);
             IJSObjectReference module = await _moduleImportUtil.GetContentModuleReference(_modulePath, linked);
-            await module.InvokeVoidAsync("cancelRequest", linked, poolName, requestId, backend.ToString());
+            await module.InvokeVoidAsync("cancelRequest", linked, poolName, requestId, BackendName(backend));
         }
     }
 
@@ -255,7 +262,7 @@ public sealed class WebWorkersInterop : IWebWorkersInterop
         {
             await EnsureInitialized(linked);
             IJSObjectReference module = await _moduleImportUtil.GetContentModuleReference(_modulePath, linked);
-            await module.InvokeVoidAsync("destroyPool", linked, poolName, backend.ToString());
+            await module.InvokeVoidAsync("destroyPool", linked, poolName, BackendName(backend));
         }
     }
 
@@ -271,7 +278,7 @@ public sealed class WebWorkersInterop : IWebWorkersInterop
         {
             await EnsureInitialized(linked);
             IJSObjectReference module = await _moduleImportUtil.GetContentModuleReference(_modulePath, linked);
-            string? json = await module.InvokeAsync<string?>("getPoolSnapshot", linked, poolName, backend.ToString());
+            string? json = await module.InvokeAsync<string?>("getPoolSnapshot", linked, poolName, BackendName(backend));
 
             return string.IsNullOrWhiteSpace(json) || string.Equals(json, "null", StringComparison.OrdinalIgnoreCase)
                 ? null
@@ -288,7 +295,7 @@ public sealed class WebWorkersInterop : IWebWorkersInterop
         {
             await EnsureInitialized(linked);
             IJSObjectReference module = await _moduleImportUtil.GetContentModuleReference(_modulePath, linked);
-            string json = await module.InvokeAsync<string>("getPoolSnapshots", linked, backend.ToString());
+            string json = await module.InvokeAsync<string>("getPoolSnapshots", linked, BackendName(backend));
 
             return JsonUtil.Deserialize<List<WebWorkerPoolSnapshot>>(json, LibraryJsonContext.Get<List<WebWorkerPoolSnapshot>>()) ?? [];
         }
@@ -303,7 +310,7 @@ public sealed class WebWorkersInterop : IWebWorkersInterop
         {
             await EnsureInitialized(linked);
             IJSObjectReference module = await _moduleImportUtil.GetContentModuleReference(_modulePath, linked);
-            string json = await module.InvokeAsync<string>("getCoordinatorSnapshot", linked, backend.ToString());
+            string json = await module.InvokeAsync<string>("getCoordinatorSnapshot", linked, BackendName(backend));
 
             return JsonUtil.Deserialize<WebWorkerCoordinatorSnapshot>(json, LibraryJsonContext.Get<WebWorkerCoordinatorSnapshot>()) ?? new WebWorkerCoordinatorSnapshot();
         }
