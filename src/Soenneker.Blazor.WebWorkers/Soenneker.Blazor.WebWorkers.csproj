@@ -51,6 +51,6 @@
         <PackageReference Include="Soenneker.Utils.Json" Version="11.0.2885" />
     </ItemGroup>
     <ItemGroup>
-        <PackageReference Include="Soenneker.Gen.Web.Minifier" Version="11.0.203" PrivateAssets="all" />
+        <PackageReference Include="Soenneker.Gen.Web.Minifier" Version="11.0.204" PrivateAssets="all" />
     </ItemGroup>
 </Project>
